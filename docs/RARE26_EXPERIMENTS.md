@@ -1167,3 +1167,44 @@ run 2's collapse. The `lowrep` gate arm (3 epochs) brackets it from the other si
 regularisation) will beat a memorising baseline for reasons unrelated to generalisation. Check the
 final training loss alongside the OOF metric — if the winning arm's loss is pinned at an arithmetic
 floor rather than genuinely higher, the "win" is an artifact.
+
+---
+
+## 23. Revised outlook — 0.248 is a METHOD gap, not a data ceiling
+
+I previously called 0.035 out of reach. That was too pessimistic, and the reason is arithmetic I
+should have done earlier: **the RARE25 winner reached FPR@90R 0.248 on the same 3,095 labeled frames
+we have** (RARE26 train+val *is* the RARE25 public train, §14). So 0.248 is achievable with this data.
+The gap is method, not information.
+
+### 23.1 The lever our own reasoning pointed at and we never followed
+We concluded "@336 beats @448 because @448 exposes more high-frequency, scope-specific texture that
+does not transfer to a new centre". **That argument does not stop at 336.**
+
+| img | patch tokens | cost vs @336 | tested? |
+|---|---:|---:|---|
+| **224** | **256** | **0.44×** | **never** |
+| 336 | 576 | 1.00× | exp1/exps/2/exp6/exp7 — our best |
+| 448 | 1024 | 1.78× | exps/3-5 — worse |
+
+And the winner trained at **224**. We have tested the two resolutions *above* the one that won, and
+never the one that won. Added as gate arm `img224` — the cheapest arm in the gate at 0.13 GPU-hours,
+and it makes a 40-model ensemble cost 5.3h instead of 12h.
+
+### 23.2 What a 45% FPR reduction would need
+No single lever does it. It needs the three untested ones to compound:
+
+| lever | mechanism | status |
+|---|---|---|
+| **@224** | less center-specific texture — the direction our own data implies | untested, winner used it |
+| **MixStyle** | synthesises unseen-centre styles in feature space | untested alone (§21.8) |
+| **ensemble 5 → 40** | tail variance reduction; the winner's actual method | untested at scale |
+
+Each plausibly buys 10–20% on FPR. Compounding three at 15% gives ~39%; at 20% gives ~49%. So 0.035
+is **possible but requires all three to work** — and none is measured yet. That is the honest shape of
+the bet, and the 7-arm gate measures the first two for ~2.2 GPU-hours before anything is committed.
+
+### 23.3 The acceptance threshold stays quantitative
+exp7-nopos gives us OOF FPR 0.0262 → board 0.4525, a **17.3× ratio**. Reaching top-1 (0.0271) needs
+OOF FPR ≤ **0.0187**; winner level needs ≤ **0.0144**. An arm that merely matches 0.0262 reproduces
+0.0195. Judge the gate against those numbers, not against "PASS".
