@@ -1109,3 +1109,61 @@ partial test. If @448 wins on center_1, the follow-up before shipping is a @448 
 (~13.5h), which the 24h budget can absorb.
 
 Gate is now 6 arms, ~2.0 GPU-hours: full / noctm / nocaux / lowrep / mixsty / img448.
+
+---
+
+## 22. The "exp8 run" — exp8 never trained, and the second MAX-B reverses the first
+
+### 22.1 CRITICAL — exp8 silently shipped exp7 weights
+Cell 16's entire output was:
+```
+skip seed0 (done)   skip seed1 (done)   skip seed2 (done)
+DONE -> 3 seeds in /content/drive/MyDrive/RARE_LG/exp8_c100
+```
+exp8 trained to `ship_seed{s}.pt` — **the same filenames MAX-C stages into**. MAX-C had already
+written `ship_seed0..4.pt` from the exp7 folds, so the skip-if-exists check fired on all three seeds.
+**`DRIVE_DIR/exp8_c100` contains exp7-pos fold models under exp8's name.** Any container built from it
+would have been exp7 again. Fixed: exp8 trains to `e8_s{s}_{tag}.pt` and stages to `ship_seed*` only
+after training; exp9-SHIP gained an assert against the same collision class.
+
+### 22.2 The second MAX-B reverses the first — and the reason is memorisation
+Same 5-fold harness, different config (**9 epochs, semi off** vs **3 epochs, semi on**):
+
+| run | nopos FPR@90R | pos FPR@90R | paired gate on pos |
+|---|---:|---:|---|
+| 1st (3 ep, semi on) | **0.0262** | 0.0398 | AUROC −0.0237 **FAIL** |
+| 2nd (9 ep, no semi) | **0.4362** | 0.2268 | AUROC +0.0339 **PASS** |
+
+**nopos degraded 16.6×.** The training loss says why:
+
+| arm | ep1 | **ep9** |
+|---|---:|---:|
+| nopos | 0.018–0.030 | **0.0004–0.0011** — total memorisation |
+| pos | 0.112–0.114 | **0.0910–0.0917** |
+
+and the pos arm's 0.091 is *exactly* the soft-label floor computed from `pos_weight=7`, target 0.80:
+**0.0897**. It is arithmetically incapable of reaching zero.
+
+### 22.3 So the "pseudo-positives PASS" is an artifact, not information
+At 9 epochs the nopos arm memorises completely while the pos arm cannot, because 600 soft targets at
+0.80 hold a loss floor under it. The pseudo-positives are acting as a **regulariser**, not as added
+signal — the same 600 labels that measurably *hurt* at 3 epochs (§19: center_1 FPR 6.1× worse) now
+"win" simply by blocking collapse. **Do not read this as pseudo-positives working.** The correct
+conclusion is that **9 epochs is catastrophic** and any lever that merely obstructs memorisation will
+look good at that setting.
+
+### 22.4 Where this leaves epoch count
+| config | steps | positive repetition | nopos FPR@90R |
+|---|---:|---:|---:|
+| exp6 (best board score) | 312 | **20×** | — (board 0.0195) |
+| MAX-B run 1 | 7,797 | 592× | **0.0262** |
+| MAX-B run 2 | 23,391 | 1,776× | 0.4362 |
+| **exp9 (current)** | **2,120** | **107×** | to be measured |
+
+exp9's 5 epochs × 8 pos/batch at 424 steps/epoch sits **below run 1** on both totals and well clear of
+run 2's collapse. The `lowrep` gate arm (3 epochs) brackets it from the other side.
+
+**Reading rule for the gate:** an arm that only raises the loss floor (soft labels, heavier
+regularisation) will beat a memorising baseline for reasons unrelated to generalisation. Check the
+final training loss alongside the OOF metric — if the winning arm's loss is pinned at an arithmetic
+floor rather than genuinely higher, the "win" is an artifact.
